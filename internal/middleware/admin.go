@@ -42,7 +42,7 @@ import (
 // RequireAdmin returns middleware that checks if the authenticated user has admin
 // privileges. Global admins pass immediately; subnotery admins are verified against
 // the resolved subnotery context (from URL :subnotery_id or derived from :id note).
-func RequireAdmin(db *gorm.DB) gin.HandlerFunc {
+func RequireAdmin(db *gorm.DB, superAdminUserID uint64) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		mwLog.Log("ADMIN", "Checking admin privileges")
 
@@ -64,9 +64,10 @@ func RequireAdmin(db *gorm.DB) gin.HandlerFunc {
 		}
 
 		// Set admin type in context for downstream handlers
-		c.Set("admin_type", user.IsGlobalAdmin)
+		isGlobalAdmin := user.HasGlobalAdminPermissions(superAdminUserID)
+		c.Set("admin_type", isGlobalAdmin)
 
-		if user.IsGlobalAdmin {
+		if isGlobalAdmin {
 			mwLog.Log("ADMIN", "Global admin verified", "userID", user.ID)
 			c.Next()
 			return
@@ -163,4 +164,13 @@ func RequireAdmin(db *gorm.DB) gin.HandlerFunc {
 		c.Set("admin_subnotery_id", subnoteryID)
 		c.Next()
 	}
+}
+
+// RequireGlobalAdmin runs after RequireAdmin for site-wide operations.
+func RequireGlobalAdmin(c *gin.Context) {
+	if !helpers.GetAdminType(c) {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "Global admin required"})
+		return
+	}
+	c.Next()
 }

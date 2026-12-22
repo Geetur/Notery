@@ -84,6 +84,7 @@ Copy `.env.example` and configure. Key groups:
 | **Meilisearch** | `MEILISEARCH_HOST`, `MEILISEARCH_MASTER_KEY` | Optional — app falls back to pg_trgm fuzzy search |
 | **Object Storage** | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME` | R2 in prod, MinIO locally |
 | **JWT** | `JWT_SECRET` | Min 32 chars, random |
+| **Super admin** | `SUPER_ADMIN_USER_ID` | Optional numeric ID of the account that owns the site |
 | **CORS** | `CORS_ORIGINS` | Comma-separated origins |
 | **SMTP** | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Omit for dev auto-verify |
 | **Stripe** | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Omit for dev auto-fulfil |
@@ -133,6 +134,16 @@ Recommended stack for scale-to-zero with minimal cost:
 - Set `TRUSTED_PROXIES` to your reverse proxy IPs
 - Configure Stripe webhook endpoint + secret
 - Verify domain with Resend for SMTP
+
+### Set up the super admin
+
+Sign in to your verified account and get its numeric `id` from the authenticated `GET /api/v1/me/profile` response. Set `SUPER_ADMIN_USER_ID` to that ID in the API environment and restart the API. The role inherits global admin permissions across every subnotery. Open a community's **Settings** tab to delete it. Deletion hides the community, its notes, and public discussion. Buyers keep access to purchased PDFs.
+
+### Creator payout recovery
+
+Checkout commits each purchase and its payout record together. The API worker claims committed payouts and uses the same Stripe idempotency key for each retry. Keep an API instance running for timely payouts. Once the 23-hour retry window ends, the worker flags unresolved transfers for review. [Stripe idempotency documentation](https://docs.stripe.com/api/idempotent_requests)
+
+After upgrading, inspect `payout_records` for `needs_review` rows, legacy `failed` rows, and legacy `pending` rows with a null `next_attempt_at`. Check the associated order and its transfers in Stripe before sending funds manually. Legacy transfers did not use the new idempotency key and may already have succeeded.
 
 ---
 

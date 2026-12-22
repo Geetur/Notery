@@ -25,6 +25,11 @@ export function getSubnotery(subnoteryId: number): Promise<SubnoteryDetail> {
     return apiGet(`/subnoteries/${subnoteryId}`);
 }
 
+/** DELETE /subnoteries/:id — Delete a community (super admin). */
+export function deleteSubnotery(subnoteryId: number): Promise<void> {
+    return apiDelete(`/subnoteries/${subnoteryId}`);
+}
+
 /** GET /subnoteries/:id/notes — List approved notes in a subnotery (paginated, sortable). */
 export function getSubnoteryNotes(
     subnoteryId: number,

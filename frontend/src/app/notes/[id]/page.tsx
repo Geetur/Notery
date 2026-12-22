@@ -77,9 +77,11 @@ export default function NoteDetailPage() {
         enabled: !!note?.subnotery_id,
     });
 
-    const isNoteAdmin =
+    const isNoteAdmin = Boolean(
         currentUser &&
-        subnoteryDetail?.admins?.some((a) => a.id === currentUser.id);
+        subnoteryDetail &&
+        (currentUser.is_global_admin || subnoteryDetail.admins?.some((admin) => admin.id === currentUser.id))
+    );
 
     const isOwned = purchaseStatus?.purchased === true;
     const isFree = note?.price === 0;

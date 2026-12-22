@@ -86,6 +86,7 @@ func main() {
 		Meilisearch:        meiliClient,
 		SearchIndex:        meiliIndex,
 		JWTSecret:          cfg.JWTSecret,
+		SuperAdminUserID:   cfg.SuperAdminUserID,
 		Payment:            paymentService,
 		Mailer:             mailer,
 		BaseURL:            cfg.BaseURL,
@@ -281,6 +282,7 @@ func main() {
 	write.POST("/orders/:order_id/confirm", app.ConfirmOrder)
 	write.POST("/subnoteries/:subnotery_id/join", app.JoinSubnotery)
 	write.POST("/subnoteries/:subnotery_id/leave", app.LeaveSubnotery)
+	write.DELETE("/subnoteries/:subnotery_id", app.DeleteSubnotery)
 	write.PATCH("/subnoteries/:subnotery_id/settings", app.UpdateSubnoterySettings)
 	write.POST("/subnoteries/:subnotery_id/banner", app.UploadSubnoteryBanner)
 	write.DELETE("/subnoteries/:subnotery_id/banner", app.DeleteSubnoteryBanner)
@@ -317,7 +319,7 @@ func main() {
 	write.GET("/subnoteries/:subnotery_id/bans", app.ListBans)
 
 	// ── Admin Endpoints (verified + admin role) ────────────────────────────
-	admin := write.Group("", middleware.RequireAdmin(db))
+	admin := write.Group("", middleware.RequireAdmin(db, cfg.SuperAdminUserID))
 	admin.GET("/notes/pending", app.GetPendingNotes)
 	admin.PATCH("/notes/:id/approve", app.ApproveNote)
 	admin.PATCH("/notes/:id/reject", app.RejectNote)
@@ -328,17 +330,21 @@ func main() {
 	admin.DELETE("/admin/notes/:id/content", app.DeleteNotePDF)
 	admin.POST("/subnoteries/:subnotery_id/admins", app.AddAdminToSubnotery)
 
-	// Site-wide bans (global admin only)
-	admin.POST("/admin/bans", app.SiteWideBan)
-	admin.DELETE("/admin/bans/:uid", app.RemoveSiteWideBan)
-
-	// Search index admin
-	admin.POST("/admin/resync-search-index", app.ResyncSearchIndex)
+	globalAdmin := admin.Group("/admin", middleware.RequireGlobalAdmin)
+	globalAdmin.POST("/bans", app.SiteWideBan)
+	globalAdmin.DELETE("/bans/:uid", app.RemoveSiteWideBan)
+	globalAdmin.POST("/resync-search-index", app.ResyncSearchIndex)
 
 	// ── Server Start & Graceful Shutdown ───────────────────────────────────
 	// Background resync: re-index approved notes into Meilisearch to catch
 	// any notes approved while Meilisearch was down.
 	go app.ResyncSearchIndexBackground()
+	payoutCtx, stopPayoutWorker := context.WithCancel(context.Background())
+	payoutDone := make(chan struct{})
+	go func() {
+		defer close(payoutDone)
+		app.RunPayoutWorker(payoutCtx)
+	}()
 
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -363,12 +369,17 @@ func main() {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
+	stopPayoutWorker()
 	log.Println("shutting down...")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Fatalf("forced shutdown: %v", err)
+	}
+	select {
+	case <-payoutDone:
+	case <-ctx.Done():
 	}
 
 	// Close database connection pool.

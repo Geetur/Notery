@@ -130,13 +130,13 @@ func (app *App) GetBookmarks(c *gin.Context) {
 	var total int64
 	app.DB.Model(&models.Bookmark{}).
 		Joins("JOIN notes ON notes.id = bookmarks.note_id").
-		Where("bookmarks.user_id = ? AND notes.status = ?", userID, models.StatusApproved).
+		Where("bookmarks.user_id = ? AND notes.status = ? AND notes.deleted_at IS NULL", userID, models.StatusApproved).
 		Count(&total)
 
 	var bookmarks []models.Bookmark
 	if err := app.DB.
 		Where("user_id = ?", userID).
-		Joins("JOIN notes ON notes.id = bookmarks.note_id AND notes.status = ?", models.StatusApproved).
+		Joins("JOIN notes ON notes.id = bookmarks.note_id AND notes.status = ? AND notes.deleted_at IS NULL", models.StatusApproved).
 		Order("bookmarks.created_at DESC").
 		Offset(pag.Offset).Limit(pag.Limit).
 		Find(&bookmarks).Error; err != nil {

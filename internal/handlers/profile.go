@@ -68,7 +68,14 @@ func (app *App) GetMyProfile(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, user.SelfProfile())
+	c.JSON(http.StatusOK, app.selfProfile(&user))
+}
+
+func (app *App) selfProfile(user *models.User) map[string]interface{} {
+	profile := user.SelfProfile()
+	profile["is_global_admin"] = user.HasGlobalAdminPermissions(app.SuperAdminUserID)
+	profile["is_super_admin"] = user.IsSuperAdmin(app.SuperAdminUserID)
+	return profile
 }
 
 // ----- PATCH /me/profile -----
@@ -197,7 +204,7 @@ func (app *App) UpdateMyProfile(c *gin.Context) {
 	app.DB.First(&user, userID)
 
 	profileLog.Log("UPDATE", "success", "user_id", userID, "fields", len(updates))
-	c.JSON(http.StatusOK, user.SelfProfile())
+	c.JSON(http.StatusOK, app.selfProfile(&user))
 }
 
 // ----- GET /users/:id/profile -----

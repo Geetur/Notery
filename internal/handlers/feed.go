@@ -223,6 +223,7 @@ func (app *App) getPersonalizedFeed(ctx context.Context, userID uint64, offset, 
 	// Get user's subscribed subnoteries
 	var subnoteryIDs []uint
 	app.DB.Table("user_memberships").
+		Joins("JOIN subnoteries ON subnoteries.id = user_memberships.subnotery_id AND subnoteries.deleted_at IS NULL").
 		Where("user_id = ?", userID).
 		Pluck("subnotery_id", &subnoteryIDs)
 

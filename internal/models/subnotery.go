@@ -13,6 +13,8 @@ package models
 
 import (
 	"time"
+
+	"gorm.io/gorm"
 )
 
 const (
@@ -58,10 +60,11 @@ type Subnotery struct {
 	// Pending state and go directly to Approved on creation.
 	AutoApproveFreeNotes bool `json:"auto_approve_free_notes" gorm:"default:false"`
 
-	Admins    []User    `json:"admins" gorm:"many2many:user_admins;"`
-	Members   []User    `json:"members" gorm:"many2many:user_memberships;"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Admins    []User         `json:"admins" gorm:"many2many:user_admins;"`
+	Members   []User         `json:"members" gorm:"many2many:user_memberships;"`
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
+	DeletedAt gorm.DeletedAt `json:"-" gorm:"index"`
 }
 
 // UserAdmin is the explicit join table model for user_admins.

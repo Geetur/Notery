@@ -28,6 +28,8 @@ package handlers
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -39,6 +41,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/Geetur/Notery/internal/helpers"
 	"github.com/Geetur/Notery/internal/models"
@@ -46,6 +49,83 @@ import (
 
 // subnoteryLog is the domain-specific logger for subnotery operations.
 var subnoteryLog = helpers.SubnoteryLog
+
+// DeleteSubnotery hides a community and its listings while preserving purchased PDFs.
+func (app *App) DeleteSubnotery(c *gin.Context) {
+	userID := helpers.GetUserID(c)
+	if app.SuperAdminUserID == 0 || userID != app.SuperAdminUserID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Only the super admin can delete a community"})
+		return
+	}
+	subnoteryID, ok := helpers.MustParseSubnoteryID(c)
+	if !ok {
+		return
+	}
+	if subnoteryID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid subnotery ID"})
+		return
+	}
+
+	var noteIDs []uint
+	ctx := c.Request.Context()
+	err := app.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var subnotery models.Subnotery
+		if err := tx.Unscoped().Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ?", subnoteryID).Take(&subnotery).Error; err != nil {
+			return err
+		}
+		if err := tx.Unscoped().Model(&models.Note{}).
+			Where("subnotery_id = ?", subnoteryID).Pluck("id", &noteIDs).Error; err != nil {
+			return err
+		}
+		if subnotery.DeletedAt.Valid {
+			return nil
+		}
+
+		if err := tx.Where("subnotery_id = ?", subnoteryID).Delete(&models.Note{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&subnotery).Error
+	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Subnotery not found"})
+		return
+	}
+	if err != nil {
+		subnoteryLog.Log("DELETE", "Transaction failed", "subnotery_id", subnoteryID, "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete the community"})
+		return
+	}
+
+	cleanupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var documentIDs []string
+	for _, id := range noteIDs {
+		documentIDs = append(documentIDs, strconv.FormatUint(uint64(id), 10))
+	}
+	if app.RDB != nil {
+		pipe := app.RDB.Pipeline()
+		pipe.Del(cleanupCtx, subnoteryHotKey+strconv.FormatUint(subnoteryID, 10))
+		if len(documentIDs) > 0 {
+			members := make([]interface{}, len(documentIDs))
+			for i, id := range documentIDs {
+				members[i] = id
+			}
+			pipe.ZRem(cleanupCtx, globalHotKey, members...)
+		}
+		if _, err := pipe.Exec(cleanupCtx); err != nil {
+			subnoteryLog.Log("DELETE", "Feed cleanup failed", "subnotery_id", subnoteryID, "error", err)
+		}
+	}
+	if len(documentIDs) > 0 && app.Search != nil && app.SearchIndex != "" {
+		if _, err := app.Search.Index(app.SearchIndex).DeleteDocumentsWithContext(cleanupCtx, documentIDs, nil); err != nil {
+			subnoteryLog.Log("DELETE", "Search cleanup failed", "subnotery_id", subnoteryID, "error", err)
+		}
+	}
+
+	subnoteryLog.Log("DELETE", "Community deleted", "subnotery_id", subnoteryID, "user_id", userID)
+	c.Status(http.StatusNoContent)
+}
 
 // AddAdminToSubnotery grants admin privileges to a user for a specific subnotery.
 //
@@ -428,6 +508,9 @@ func (app *App) GetSubnoteryNotes(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if _, ok := helpers.FetchSubnotery(c, app.DB, subnoteryID); !ok {
+		return
+	}
 
 	pag := helpers.ParsePagination(c)
 	sortParam := c.DefaultQuery("sort", "new")
@@ -533,7 +616,7 @@ func (app *App) UpdateSubnoterySettings(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch user"})
 		return
 	}
-	isAllowed := user.IsGlobalAdmin
+	isAllowed := user.HasGlobalAdminPermissions(app.SuperAdminUserID)
 	if !isAllowed {
 		var adminCount int64
 		app.DB.Table("user_admins").
@@ -649,7 +732,7 @@ func (app *App) RemoveAdminFromSubnotery(c *gin.Context) {
 	}
 
 	// Global admins can remove anyone
-	if !requester.IsGlobalAdmin {
+	if !requester.HasGlobalAdminPermissions(app.SuperAdminUserID) {
 		// Check requester is admin of this subnotery
 		var requesterRow models.UserAdmin
 		app.DB.Table("user_admins").
@@ -880,7 +963,7 @@ func (app *App) isSubnoteryAdmin(userID uint64, subnoteryID uint) bool {
 	if err := app.DB.Select("id", "is_global_admin").First(&user, userID).Error; err != nil {
 		return false
 	}
-	if user.IsGlobalAdmin {
+	if user.HasGlobalAdminPermissions(app.SuperAdminUserID) {
 		return true
 	}
 	var count int64

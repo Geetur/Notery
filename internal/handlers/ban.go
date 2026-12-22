@@ -67,7 +67,7 @@ func (app *App) BanUser(c *gin.Context) {
 		return
 	}
 
-	isGlobal := actor.IsGlobalAdmin
+	isGlobal := actor.HasGlobalAdminPermissions(app.SuperAdminUserID)
 	var actorAdmin models.UserAdmin
 	isSubAdmin := false
 	if !isGlobal {
@@ -182,7 +182,7 @@ func (app *App) UnbanUser(c *gin.Context) {
 	isAllowed := false
 	var actor models.User
 	if app.DB.Select("id", "is_global_admin").First(&actor, actorID).Error == nil {
-		isAllowed = actor.IsGlobalAdmin
+		isAllowed = actor.HasGlobalAdminPermissions(app.SuperAdminUserID)
 	}
 	if !isAllowed {
 		var count int64
@@ -218,7 +218,7 @@ func (app *App) ListBans(c *gin.Context) {
 	isAllowed := false
 	var actor models.User
 	if app.DB.Select("id", "is_global_admin").First(&actor, actorID).Error == nil {
-		isAllowed = actor.IsGlobalAdmin
+		isAllowed = actor.HasGlobalAdminPermissions(app.SuperAdminUserID)
 	}
 	if !isAllowed {
 		var count int64

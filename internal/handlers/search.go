@@ -172,6 +172,29 @@ func (app *App) searchNotes(c *gin.Context, query string, pag helpers.Pagination
 		return
 	}
 
+	// Search updates are asynchronous, so check listing visibility against PostgreSQL.
+	if len(results.Hits) > 0 {
+		var hits []struct {
+			ID uint `json:"id"`
+		}
+		if err := results.Hits.DecodeInto(&hits); err != nil {
+			app.searchNotesDB(c, query, pag, sort)
+			return
+		}
+		noteIDs := make([]uint, len(hits))
+		for i, hit := range hits {
+			noteIDs[i] = hit.ID
+		}
+		var visible int64
+		err := app.DB.WithContext(c.Request.Context()).Model(&models.Note{}).
+			Where("id IN ? AND status = ?", noteIDs, models.StatusApproved).
+			Count(&visible).Error
+		if err != nil || visible != int64(len(results.Hits)) {
+			app.searchNotesDB(c, query, pag, sort)
+			return
+		}
+	}
+
 	searchLog.Log("SEARCH", "notes results", "query", query, "hits", results.EstimatedTotalHits)
 	c.JSON(http.StatusOK, gin.H{
 		"type":    "notes",
@@ -373,7 +396,7 @@ func (app *App) searchUsers(c *gin.Context, query string, pag helpers.Pagination
 func (app *App) searchComments(c *gin.Context, query string, pag helpers.Pagination, sort SearchSort) {
 	pattern := "%" + query + "%"
 	const threshold = 0.2
-	bodyWhere := "notes.status = ? AND comments.is_deleted = ? AND (comments.body ILIKE ? OR similarity(comments.body, ?) > ?)"
+	bodyWhere := "notes.deleted_at IS NULL AND notes.status = ? AND comments.is_deleted = ? AND (comments.body ILIKE ? OR similarity(comments.body, ?) > ?)"
 	bodyArgs := []interface{}{models.StatusApproved, false, pattern, query, threshold}
 
 	var total int64

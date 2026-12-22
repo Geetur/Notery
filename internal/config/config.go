@@ -5,6 +5,7 @@ package config
 import (
 	"log"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/joho/godotenv"
@@ -19,6 +20,9 @@ func IsProduction() bool {
 type Config struct {
 	// JWTSecret is the HMAC key used to sign and verify JWT tokens.
 	JWTSecret string
+
+	// SuperAdminUserID is the sole account that can delete communities.
+	SuperAdminUserID uint64
 
 	// StripeSecretKey is the Stripe API secret key (sk_live_xxx or sk_test_xxx).
 	StripeSecretKey string
@@ -85,6 +89,13 @@ func Load() *Config {
 		GitHubClientID:      os.Getenv("GITHUB_CLIENT_ID"),
 		GitHubClientSecret:  os.Getenv("GITHUB_CLIENT_SECRET"),
 		FrontendURL:         frontendURL,
+	}
+	if rawID := strings.TrimSpace(os.Getenv("SUPER_ADMIN_USER_ID")); rawID != "" {
+		id, err := strconv.ParseUint(rawID, 10, 63)
+		if err != nil || id == 0 {
+			log.Fatal("SUPER_ADMIN_USER_ID must be a positive numeric user ID")
+		}
+		cfg.SuperAdminUserID = id
 	}
 
 	if cfg.JWTSecret == "" {

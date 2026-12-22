@@ -24,6 +24,7 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/Geetur/Notery/internal/helpers"
 	"github.com/Geetur/Notery/internal/models"
@@ -548,17 +549,16 @@ func (app *App) RemoveMemberFromSubnotery(c *gin.Context) {
 		return
 	}
 
-	isRequesterAdmin := requester.IsGlobalAdmin
-	if !isRequesterAdmin {
+	isGlobalAdmin := requester.HasGlobalAdminPermissions(app.SuperAdminUserID)
+	if !isGlobalAdmin {
 		var adminCount int64
 		app.DB.Table("user_admins").
 			Where("user_id = ? AND subnotery_id = ?", requesterID, subnoteryID).
 			Count(&adminCount)
-		isRequesterAdmin = adminCount > 0
-	}
-	if !isRequesterAdmin {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Only admins can remove members"})
-		return
+		if adminCount == 0 {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Only admins can remove members"})
+			return
+		}
 	}
 
 	// Check if target is a member
@@ -577,7 +577,7 @@ func (app *App) RemoveMemberFromSubnotery(c *gin.Context) {
 		Where("user_id = ? AND subnotery_id = ?", targetUID, subnoteryID).
 		First(&targetAdminRow)
 
-	if targetAdminRow.UserID != 0 && !requester.IsGlobalAdmin {
+	if targetAdminRow.UserID != 0 && !isGlobalAdmin {
 		var requesterAdminRow models.UserAdmin
 		app.DB.Table("user_admins").
 			Where("user_id = ? AND subnotery_id = ?", requesterID, subnoteryID).
@@ -589,24 +589,9 @@ func (app *App) RemoveMemberFromSubnotery(c *gin.Context) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "You cannot remove admins who were added before you"})
 			return
 		}
-
-		// Remove target from admins too
-		var target models.User
-		if err := app.DB.First(&target, targetUID).Error; err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch target user"})
-			return
-		}
-		var sub models.Subnotery
-		if err := app.DB.First(&sub, subnoteryID).Error; err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Subnotery not found"})
-			return
-		}
-		if err := app.DB.Model(&sub).Association("Admins").Delete(&target); err != nil {
-			subnoteryLog.Log("REMOVE_MEMBER", "Failed to remove admin role", "error", err)
-		}
 	}
 
-	// Remove from members
+	// Remove both memberships atomically.
 	var target models.User
 	if err := app.DB.First(&target, targetUID).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch target user"})
@@ -617,7 +602,12 @@ func (app *App) RemoveMemberFromSubnotery(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Subnotery not found"})
 		return
 	}
-	if err := app.DB.Model(&sub).Association("Members").Delete(&target); err != nil {
+	if err := app.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&sub).Association("Admins").Delete(&target); err != nil {
+			return err
+		}
+		return tx.Model(&sub).Association("Members").Delete(&target)
+	}); err != nil {
 		subnoteryLog.Log("REMOVE_MEMBER", "Failed to remove member", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to remove member"})
 		return
@@ -642,6 +632,9 @@ func (app *App) GetSubnoteryMembers(c *gin.Context) {
 
 	subnoteryID, ok := helpers.MustParseSubnoteryID(c)
 	if !ok {
+		return
+	}
+	if _, ok := helpers.FetchSubnotery(c, app.DB, subnoteryID); !ok {
 		return
 	}
 	pag := helpers.ParsePagination(c)

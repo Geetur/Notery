@@ -93,7 +93,7 @@ func (app *App) CheckNoteAccess(userID uint64, note *models.Note) AccessLevel {
 		return AccessNone
 	}
 
-	if user.IsGlobalAdmin {
+	if user.HasGlobalAdminPermissions(app.SuperAdminUserID) {
 		contentLog.Log("ACCESS_GRANTED", "global admin", "user_id", userID, "note_id", note.ID)
 		return AccessGlobalAdmin
 	}
@@ -111,8 +111,8 @@ func (app *App) CheckNoteAccess(userID uint64, note *models.Note) AccessLevel {
 
 	// For approved notes, check if the note is free or user purchased it
 	if note.Status == models.StatusApproved {
-		// Free notes are accessible to any authenticated user
-		if note.Price == 0 {
+		// Published free notes are accessible to any authenticated user.
+		if note.Price == 0 && !note.DeletedAt.Valid {
 			contentLog.Log("ACCESS_GRANTED", "free note", "user_id", userID, "note_id", note.ID)
 			return AccessPurchased
 		}

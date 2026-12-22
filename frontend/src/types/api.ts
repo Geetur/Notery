@@ -188,6 +188,8 @@ export interface SelfProfile {
     profile_visibility: ProfileVisibility;
     profile_updated_at: string | null;
     email_verified: boolean;
+    is_global_admin?: boolean;
+    is_super_admin?: boolean;
     post_karma: number;
     comment_karma: number;
     created_at: string;
