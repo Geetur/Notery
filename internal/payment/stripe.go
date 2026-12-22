@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 
 	"github.com/stripe/stripe-go/v82"
 	"github.com/stripe/stripe-go/v82/account"
@@ -203,19 +204,21 @@ func (s *StripeService) CreateOnboardingLink(ctx context.Context, accountID, ret
 }
 
 // CreateTransfer sends funds to a creator's Connected Account.
-// sourceTransaction is the Charge ID from the buyer's payment; when set,
-// Stripe holds the transfer until the charge's funds are available.
-func (s *StripeService) CreateTransfer(ctx context.Context, amountCents int64, currency, destAccountID, transferGroup, sourceTransaction string) (string, error) {
-	params := &stripe.TransferParams{
-		Amount:        stripe.Int64(amountCents),
-		Currency:      stripe.String(currency),
-		Destination:   stripe.String(destAccountID),
-		TransferGroup: stripe.String(transferGroup),
+// The source charge ties the transfer to the buyer's payment.
+func (s *StripeService) CreateTransfer(ctx context.Context, transferParams CreateTransferParams) (string, error) {
+	if transferParams.SourceChargeID == "" || transferParams.IdempotencyKey == "" {
+		return "", fmt.Errorf("stripe: a source charge and idempotency key are required for payouts")
 	}
-	if sourceTransaction != "" {
-		params.SourceTransaction = stripe.String(sourceTransaction)
+	params := &stripe.TransferParams{
+		Amount:            stripe.Int64(transferParams.AmountCents),
+		Currency:          stripe.String(transferParams.Currency),
+		Destination:       stripe.String(transferParams.DestinationAccountID),
+		TransferGroup:     stripe.String(transferParams.TransferGroup),
+		SourceTransaction: stripe.String(transferParams.SourceChargeID),
 	}
 	params.Context = ctx
+	params.SetIdempotencyKey(transferParams.IdempotencyKey)
+	params.AddMetadata("notery_payout_id", strconv.FormatUint(uint64(transferParams.PayoutID), 10))
 
 	tr, err := transfer.New(params)
 	if err != nil {

@@ -36,6 +36,8 @@ type App struct {
 	// JWTSecret is the signing key for JWT authentication tokens.
 	JWTSecret string
 
+	SuperAdminUserID uint64
+
 	// Payment is the payment processing service (e.g., Stripe).
 	// When nil, purchases auto-fulfil without payment (development mode).
 	Payment payment.Service
@@ -59,16 +61,17 @@ type App struct {
 
 // AppConfig holds the configuration options for creating an App instance.
 type AppConfig struct {
-	DB          *gorm.DB
-	Redis       *redis.Client
-	R2          *database.R2Client
-	Meilisearch meilisearch.ServiceManager
-	SearchIndex string
-	JWTSecret   string
-	Payment     payment.Service
-	Mailer      email.Mailer
-	BaseURL     string
-	FrontendURL string
+	DB               *gorm.DB
+	Redis            *redis.Client
+	R2               *database.R2Client
+	Meilisearch      meilisearch.ServiceManager
+	SearchIndex      string
+	JWTSecret        string
+	SuperAdminUserID uint64
+	Payment          payment.Service
+	Mailer           email.Mailer
+	BaseURL          string
+	FrontendURL      string
 
 	// OAuth2
 	GoogleClientID     string
@@ -87,6 +90,7 @@ func NewApp(cfg AppConfig) *App {
 		Search:             cfg.Meilisearch,
 		SearchIndex:        cfg.SearchIndex,
 		JWTSecret:          cfg.JWTSecret,
+		SuperAdminUserID:   cfg.SuperAdminUserID,
 		Payment:            cfg.Payment,
 		Mailer:             cfg.Mailer,
 		BaseURL:            cfg.BaseURL,

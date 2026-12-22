@@ -865,120 +865,68 @@ func (app *App) fulfilOrder(order *models.Order) error {
 	}
 
 	now := time.Now()
-	return app.DB.Transaction(func(tx *gorm.DB) error {
-		// Acquire row-level lock to prevent concurrent webhook races.
-		// If two webhooks arrive simultaneously, the second blocks here
-		// until the first commits, then sees the updated status and returns idempotently.
+	var notices []models.Note
+	if err := app.DB.Transaction(func(tx *gorm.DB) error {
 		var locked models.Order
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&locked, order.ID).Error; err != nil {
 			return fmt.Errorf("failed to lock order %d: %w", order.ID, err)
 		}
-
-		// Re-check status under the lock — another goroutine may have already fulfilled.
 		if locked.Status == models.OrderFulfilled {
-			order.Status = models.OrderFulfilled
-			return nil // idempotent
+			return nil
 		}
 		if locked.Status != models.OrderPending && locked.Status != models.OrderPaid {
 			return fmt.Errorf("cannot fulfil order %d: status is %s (concurrent modification)", order.ID, locked.Status)
 		}
 
-		// Transition pending → paid if not already
+		updates := map[string]interface{}{"status": models.OrderFulfilled}
 		if locked.Status == models.OrderPending {
-			if err := tx.Model(&locked).Updates(map[string]interface{}{
-				"status":  models.OrderPaid,
-				"paid_at": now,
-			}).Error; err != nil {
-				return err
-			}
+			updates["paid_at"] = now
+		}
+		if locked.ChargeID == "" && order.ChargeID != "" {
+			locked.ChargeID = order.ChargeID
+			updates["charge_id"] = locked.ChargeID
 		}
 
-		// Create Purchase records for each item
 		for _, item := range order.Items {
 			purchase := models.Purchase{
-				UserID:      uint(order.UserID),
+				UserID:      uint(locked.UserID),
 				NoteID:      item.NoteID,
-				OrderID:     order.ID,
+				OrderID:     locked.ID,
 				PricePaid:   item.PriceCents,
 				PurchasedAt: now,
 			}
 			if err := tx.Create(&purchase).Error; err != nil {
 				return err
 			}
-		}
 
-		// Transition to fulfilled
-		if err := tx.Model(&locked).Update("status", models.OrderFulfilled).Error; err != nil {
-			return err
-		}
-
-		order.Status = models.OrderFulfilled
-
-		// Send purchase notifications to note owners (async, best-effort)
-		for _, item := range order.Items {
+			// A listing can be deleted while its buyer has a checkout in flight.
 			var note models.Note
-			if err := tx.Select("id", "title", "creator_id").First(&note, item.NoteID).Error; err == nil {
-				buyerName := ""
-				var buyer models.User
-				if err := tx.Select("username").First(&buyer, order.UserID).Error; err == nil {
-					buyerName = buyer.Username
+			if err := tx.Unscoped().Select("id", "title", "creator_id").First(&note, item.NoteID).Error; err != nil {
+				return err
+			}
+			if item.PriceCents > 0 {
+				if err := app.recordPayout(tx, locked, item, note.CreatorID, now); err != nil {
+					return err
 				}
-				noteID := item.NoteID
-				noteTitle := note.Title
-				creatorID := note.CreatorID
-				buyerID := order.UserID
-				go app.SendPurchaseNotification(creatorID, buyerID, noteID, noteTitle, buyerName)
 			}
+			notices = append(notices, note)
 		}
 
-		// Process creator payouts (async, best-effort — records created in DB for audit)
-		for _, item := range order.Items {
-			if item.PriceCents <= 0 {
-				continue // free notes: no payout
-			}
-			var note models.Note
-			if err := tx.Select("id", "creator_id").First(&note, item.NoteID).Error; err != nil {
-				continue
-			}
-			flatFee, mktFee, creatorAmt := models.CalculatePayoutSplit(item.PriceCents)
-			record := models.PayoutRecord{
-				OrderID:             order.ID,
-				NoteID:              item.NoteID,
-				CreatorID:           note.CreatorID,
-				BuyerID:             order.UserID,
-				GrossCents:          item.PriceCents,
-				FlatFeeCents:        flatFee,
-				MarketplaceFeeCents: mktFee,
-				CreatorPayoutCents:  creatorAmt,
-				Status:              models.PayoutRetained, // default: Notery keeps
-			}
+		return tx.Model(&locked).Updates(updates).Error
+	}); err != nil {
+		return err
+	}
+	order.Status = models.OrderFulfilled
 
-			// Check if creator has payout enabled
-			var creator models.User
-			if err := tx.Select("id", "stripe_account_id", "payout_enabled").
-				First(&creator, note.CreatorID).Error; err == nil &&
-				creator.PayoutEnabled && creator.StripeAccountID != "" && creatorAmt > 0 {
-				record.Status = models.PayoutPending
-			}
-
-			if err := tx.Create(&record).Error; err != nil {
-				purchaseLog.Log("PAYOUT", "Failed to create payout record", "noteID", item.NoteID, "error", err)
-			}
-
-			// Execute transfer asynchronously if creator is eligible
-			if record.Status == models.PayoutPending && app.Payment != nil {
-				recordID := record.ID
-				acctID := creator.StripeAccountID
-				amt := creatorAmt
-				group := fmt.Sprintf("order_%d", order.ID)
-				srcTxn := order.ChargeID
-				go app.executePayoutTransfer(recordID, amt, "usd", acctID, group, srcTxn)
-			}
+	if len(notices) > 0 {
+		var buyer models.User
+		app.DB.Select("username").First(&buyer, order.UserID)
+		for _, note := range notices {
+			go app.SendPurchaseNotification(note.CreatorID, order.UserID, note.ID, note.Title, buyer.Username)
 		}
-
-		return nil
-	})
+	}
+	return nil
 }
 
 // clearCartItems removes the specified order items from a user's cart in Redis (best-effort).
@@ -990,27 +938,6 @@ func (app *App) clearCartItems(ctx context.Context, userID uint64, items []model
 	for _, item := range items {
 		app.RDB.SRem(ctx, cartKey, strconv.FormatUint(uint64(item.NoteID), 10))
 	}
-}
-
-// executePayoutTransfer runs a Stripe Transfer for a payout record and updates its status.
-// This is called asynchronously from fulfilOrder.
-// sourceTransaction is the Charge ID from the buyer's payment; Stripe holds the
-// transfer until the charge's funds are available.
-func (app *App) executePayoutTransfer(recordID uint, amountCents int64, currency, destAccountID, transferGroup, sourceTransaction string) {
-	ctx := context.Background()
-	transferID, err := app.Payment.CreateTransfer(ctx, amountCents, currency, destAccountID, transferGroup, sourceTransaction)
-	if err != nil {
-		purchaseLog.Log("PAYOUT", "Transfer failed", "recordID", recordID, "error", err)
-		app.DB.Model(&models.PayoutRecord{}).Where("id = ?", recordID).
-			Update("status", models.PayoutFailed)
-		return
-	}
-	app.DB.Model(&models.PayoutRecord{}).Where("id = ?", recordID).
-		Updates(map[string]interface{}{
-			"stripe_transfer_id": transferID,
-			"status":             models.PayoutCompleted,
-		})
-	purchaseLog.Log("PAYOUT", "Transfer completed", "recordID", recordID, "transferID", transferID)
 }
 
 // ----- ORDER STATUS & RECONCILIATION ENDPOINTS -----
@@ -1140,10 +1067,7 @@ func (app *App) ConfirmOrder(c *gin.Context) {
 		}
 
 		// Payment confirmed — fulfil order
-		if result.ChargeID != "" {
-			app.DB.Model(&order).Update("charge_id", result.ChargeID)
-			order.ChargeID = result.ChargeID
-		}
+		order.ChargeID = result.ChargeID
 		if err := app.fulfilOrder(&order); err != nil {
 			purchaseLog.Log("CONFIRM", "fulfilment failed", "order_id", order.ID, "error", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Fulfilment failed"})

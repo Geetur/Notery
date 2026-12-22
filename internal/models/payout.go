@@ -12,9 +12,10 @@
 //	If connected, a Stripe Transfer is made to their Connected Account.
 //
 // STATUSES:
-//   - pending:    Transfer initiated but not confirmed
+//   - pending:    Transfer queued or awaiting confirmation
 //   - completed:  Transfer succeeded to creator's Stripe account
-//   - failed:     Transfer failed (retry or manual resolution)
+//   - failed:     Transfer failed under the legacy payout flow
+//   - needs_review: Stripe and the payout record must be reconciled
 //   - retained:   Creator has no payout account; Notery keeps the funds
 package models
 
@@ -24,10 +25,11 @@ import "time"
 type PayoutStatus string
 
 const (
-	PayoutPending   PayoutStatus = "pending"
-	PayoutCompleted PayoutStatus = "completed"
-	PayoutFailed    PayoutStatus = "failed"
-	PayoutRetained  PayoutStatus = "retained"
+	PayoutPending     PayoutStatus = "pending"
+	PayoutCompleted   PayoutStatus = "completed"
+	PayoutFailed      PayoutStatus = "failed"
+	PayoutNeedsReview PayoutStatus = "needs_review"
+	PayoutRetained    PayoutStatus = "retained"
 )
 
 // Fee constants for the Notery marketplace.
@@ -71,7 +73,7 @@ func CalculatePayoutSplit(grossCents int64) (flatFee, marketplaceFee, creatorPay
 //   - MarketplaceFeeCents:      15% of gross
 //   - CreatorPayoutCents:       Amount transferred to creator (gross - fees)
 //   - StripeTransferID:         Stripe Transfer object ID (empty if retained)
-//   - Status:                   pending / completed / failed / retained
+//   - NextAttemptAt:            Eligible time for the worker to claim the transfer
 type PayoutRecord struct {
 	ID                  uint         `json:"id" gorm:"primaryKey"`
 	OrderID             uint         `json:"order_id" gorm:"index;not null"`
@@ -83,6 +85,15 @@ type PayoutRecord struct {
 	MarketplaceFeeCents int64        `json:"marketplace_fee_cents" gorm:"not null"`
 	CreatorPayoutCents  int64        `json:"creator_payout_cents" gorm:"not null"`
 	StripeTransferID    string       `json:"-" gorm:"type:varchar(255);default:''"`
-	Status              PayoutStatus `json:"status" gorm:"type:varchar(20);not null;default:'pending';index"`
+	Status              PayoutStatus `json:"status" gorm:"type:varchar(20);not null;default:'pending';index:idx_payout_due,priority:1"`
 	CreatedAt           time.Time    `json:"created_at"`
+
+	// Save the transfer inputs so retries are independent of later account changes.
+	DestinationAccountID string     `json:"-" gorm:"type:varchar(255)"`
+	SourceChargeID       string     `json:"-" gorm:"type:varchar(255)"`
+	Currency             string     `json:"-" gorm:"type:varchar(3)"`
+	FirstAttemptAt       *time.Time `json:"-"`
+	NextAttemptAt        *time.Time `json:"-" gorm:"index:idx_payout_due,priority:2"`
+	Attempts             int        `json:"-" gorm:"not null;default:0"`
+	ReviewReason         string     `json:"-" gorm:"type:text"`
 }

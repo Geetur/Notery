@@ -353,7 +353,7 @@ func (app *App) CreateComment(c *gin.Context) {
 		if subnotery.MinCommentNotoriety > 0 {
 			var commenter models.User
 			if err := app.DB.Select("id", "comment_karma", "is_global_admin").First(&commenter, userID).Error; err == nil {
-				isAdmin := commenter.IsGlobalAdmin || app.isNoteAdmin(userID, note.SubnoteryID)
+				isAdmin := commenter.HasGlobalAdminPermissions(app.SuperAdminUserID) || app.isNoteAdmin(userID, note.SubnoteryID)
 				if !isAdmin && commenter.CommentKarma < subnotery.MinCommentNotoriety {
 					commentLog.Log("CREATE", "Insufficient comment notoriety",
 						"userID", userID, "karma", commenter.CommentKarma, "required", subnotery.MinCommentNotoriety)
@@ -1042,7 +1042,7 @@ func (app *App) PinComment(c *gin.Context) {
 	isGlobalAdmin := false
 	var adminUser models.User
 	if err := app.DB.First(&adminUser, userID).Error; err == nil {
-		isGlobalAdmin = adminUser.IsGlobalAdmin
+		isGlobalAdmin = adminUser.HasGlobalAdminPermissions(app.SuperAdminUserID)
 	}
 
 	if !isGlobalAdmin {
@@ -1109,7 +1109,7 @@ func (app *App) UnpinComment(c *gin.Context) {
 	isGlobalAdmin := false
 	var adminUser models.User
 	if err := app.DB.First(&adminUser, userID).Error; err == nil {
-		isGlobalAdmin = adminUser.IsGlobalAdmin
+		isGlobalAdmin = adminUser.HasGlobalAdminPermissions(app.SuperAdminUserID)
 	}
 
 	if !isGlobalAdmin {
@@ -1244,15 +1244,19 @@ func (app *App) GetUserComments(c *gin.Context) {
 
 	pag := helpers.ParsePagination(c)
 
+	query := app.DB.Model(&models.Comment{}).
+		Where("user_id = ? AND is_deleted = false", userID).
+		Where("note_id IN (?)", app.DB.Model(&models.Note{}).Select("id")).
+		Session(&gorm.Session{})
 	var total int64
-	if err := app.DB.Model(&models.Comment{}).Where("user_id = ? AND is_deleted = false", userID).Count(&total).Error; err != nil {
+	if err := query.Count(&total).Error; err != nil {
 		commentLog.Log("USER_COMMENTS", "count error", "user_id", userID, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to count comments"})
 		return
 	}
 
 	var comments []models.Comment
-	if err := app.DB.Where("user_id = ? AND is_deleted = false", userID).
+	if err := query.
 		Order("created_at DESC").
 		Offset(pag.Offset).Limit(pag.Limit).
 		Find(&comments).Error; err != nil {
@@ -1651,16 +1655,14 @@ func (app *App) fetchCommentSubtree(
 
 // resolveCommentDeletePrivileges determines global and scoped admin privileges for comment deletion.
 func (app *App) resolveCommentDeletePrivileges(userID uint64, noteID uint) (bool, bool, error) {
-	var user struct {
-		IsGlobalAdmin bool
-	}
-	if err := app.DB.Model(&models.User{}).
-		Select("is_global_admin").
+	var user models.User
+	if err := app.DB.
+		Select("id", "is_global_admin").
 		Where("id = ?", userID).
 		Take(&user).Error; err != nil {
 		return false, false, err
 	}
-	if user.IsGlobalAdmin {
+	if user.HasGlobalAdminPermissions(app.SuperAdminUserID) {
 		return true, false, nil
 	}
 
@@ -1744,7 +1746,7 @@ func (app *App) isNoteAdmin(userID uint64, subnoteryID uint) bool {
 	if err := app.DB.Select("id, is_global_admin").First(&user, userID).Error; err != nil {
 		return false
 	}
-	if user.IsGlobalAdmin {
+	if user.HasGlobalAdminPermissions(app.SuperAdminUserID) {
 		return true
 	}
 	var count int64

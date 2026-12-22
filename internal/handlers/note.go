@@ -34,6 +34,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/meilisearch/meilisearch-go"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/Geetur/Notery/internal/helpers"
 	"github.com/Geetur/Notery/internal/models"
@@ -120,7 +121,8 @@ func (app *App) CreateNote(c *gin.Context) {
 		subnoteryCreated := false
 
 		// Find or create subnotery
-		if err := tx.Where("name = ?", req.SubnoteryName).First(&subnotery).Error; err != nil {
+		if err := tx.Unscoped().Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("name = ?", req.SubnoteryName).First(&subnotery).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				noteLog.Log("CREATE", "Creating new subnotery", "name", req.SubnoteryName)
 				subnotery = models.Subnotery{Name: req.SubnoteryName}
@@ -132,6 +134,10 @@ func (app *App) CreateNote(c *gin.Context) {
 			} else {
 				return err
 			}
+		}
+		if subnotery.DeletedAt.Valid {
+			c.JSON(http.StatusConflict, gin.H{"error": "This community has been deleted"})
+			return fmt.Errorf("cannot post in deleted subnotery %d", subnotery.ID)
 		}
 		noteLog.Log("CREATE", "Subnotery resolved", "subnoteryID", subnotery.ID)
 
@@ -155,7 +161,7 @@ func (app *App) CreateNote(c *gin.Context) {
 
 		// Enforce minimum post notoriety (skip for admins and new subnoteries)
 		if !subnoteryCreated && subnotery.MinPostNotoriety > 0 {
-			isAdmin := creator.IsGlobalAdmin
+			isAdmin := creator.HasGlobalAdminPermissions(app.SuperAdminUserID)
 			if !isAdmin {
 				var adminCount int64
 				tx.Table("user_admins").
@@ -551,7 +557,7 @@ func (app *App) GetNoteByID(c *gin.Context) {
 			return
 		}
 
-		if !user.IsGlobalAdmin {
+		if !user.HasGlobalAdminPermissions(app.SuperAdminUserID) {
 			// Check subnotery admin
 			var adminCount int64
 			app.DB.Table("user_admins").
@@ -636,7 +642,7 @@ func (app *App) GetPendingNotes(c *gin.Context) {
 		return
 	}
 
-	if err := query.Offset(pag.Offset).Limit(pag.Limit).Order("created_at DESC").Find(&notes).Error; err != nil {
+	if err := query.Offset(pag.Offset).Limit(pag.Limit).Order("notes.created_at DESC").Find(&notes).Error; err != nil {
 		noteLog.Log("PENDING", "Failed to fetch pending notes", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch pending notes"})
 		return

@@ -40,12 +40,21 @@ type Service interface {
 	CreateOnboardingLink(ctx context.Context, accountID, returnURL, refreshURL string) (url string, err error)
 
 	// CreateTransfer sends funds to a creator's Connected Account.
-	// sourceTransaction is the Charge ID from the originating payment; when set,
-	// Stripe holds the transfer until the charge's funds are available.
-	CreateTransfer(ctx context.Context, amountCents int64, currency, destAccountID, transferGroup, sourceTransaction string) (transferID string, err error)
+	CreateTransfer(ctx context.Context, params CreateTransferParams) (transferID string, err error)
 
 	// GetAccountStatus checks whether a Connected Account has charges_enabled.
 	GetAccountStatus(ctx context.Context, accountID string) (chargesEnabled bool, err error)
+}
+
+// CreateTransferParams contains the immutable inputs for a queued payout.
+type CreateTransferParams struct {
+	PayoutID             uint
+	AmountCents          int64
+	Currency             string
+	DestinationAccountID string
+	TransferGroup        string
+	SourceChargeID       string
+	IdempotencyKey       string
 }
 
 // CreateIntentParams holds the parameters for creating a payment intent.

@@ -16,10 +16,11 @@ import { API_BASE_URL } from "@/lib/config";
 import { timeAgo } from "@/lib/format";
 import { approveNote, deleteNote, getPendingNotes, rejectNote } from "@/services/notes";
 import { inviteAdmin } from "@/services/notifications";
-import { banUser, deleteSubnoteryBanner, deleteSubnoteryProfilePicture, getSubnotery, getSubnoteryMembers, getSubnoteryNotes, joinSubnotery, leaveSubnotery, listBans, removeAdminFromSubnotery, removeMemberFromSubnotery, unbanUser, updateSubnoterySettings, uploadSubnoteryBanner, uploadSubnoteryProfilePicture } from "@/services/subnoteries";
+import { banUser, deleteSubnotery, deleteSubnoteryBanner, deleteSubnoteryProfilePicture, getSubnotery, getSubnoteryMembers, getSubnoteryNotes, joinSubnotery, leaveSubnotery, listBans, removeAdminFromSubnotery, removeMemberFromSubnotery, unbanUser, updateSubnoterySettings, uploadSubnoteryBanner, uploadSubnoteryProfilePicture } from "@/services/subnoteries";
 import { useAuthStore } from "@/stores/auth-store";
 import { useFeedStore } from "@/stores/feed-store";
 import type { Ban, BanDuration, Note, SubnoteryDetail, SubnoteryMember } from "@/types";
+import { useQueryClient } from "@tanstack/react-query";
 import {
     Ban as BanIcon,
     CheckCircle,
@@ -39,13 +40,15 @@ import {
     XCircle,
 } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const PAGE_SIZE = 20;
 
 export default function CommunityDetailPage() {
     const params = useParams();
+    const router = useRouter();
+    const queryClient = useQueryClient();
     const communityId = Number(params.id);
     const { user } = useAuthStore();
     const { sort, timeFilter } = useFeedStore();
@@ -74,6 +77,7 @@ export default function CommunityDetailPage() {
     const [uploadingBanner, setUploadingBanner] = useState(false);
     const [uploadingProfilePic, setUploadingProfilePic] = useState(false);
     const [removingAdmin, setRemovingAdmin] = useState<number | null>(null);
+    const [deletingCommunity, setDeletingCommunity] = useState(false);
     const bannerInputRef = useRef<HTMLInputElement>(null);
     const profilePicInputRef = useRef<HTMLInputElement>(null);
 
@@ -100,9 +104,9 @@ export default function CommunityDetailPage() {
     const [banTargetId, setBanTargetId] = useState<number | null>(null);
     const [banTargetName, setBanTargetName] = useState("");
 
-    const isAdmin =
-        user &&
-        community?.admins?.some((a) => a.id === user.id);
+    const isGlobalAdmin = user?.is_global_admin === true;
+    const isSuperAdmin = user?.is_super_admin === true;
+    const isAdmin = isGlobalAdmin || Boolean(user && community?.admins?.some((admin) => admin.id === user.id));
 
     // Load community detail
     useEffect(() => {
@@ -344,6 +348,25 @@ export default function CommunityDetailPage() {
             toast({ title: "Error", description: msg, variant: "destructive" });
         } finally {
             setRemovingAdmin(null);
+        }
+    };
+
+    const handleDeleteCommunity = async () => {
+        if (!isSuperAdmin || !community || deletingCommunity) return;
+        if (!window.confirm(`Delete "${community.name}" and hide its notes? Buyers will keep access to purchased PDFs.`)) return;
+
+        setDeletingCommunity(true);
+        try {
+            await deleteSubnotery(communityId);
+            queryClient.removeQueries({ queryKey: ["subnotery", communityId], exact: true });
+            void queryClient.invalidateQueries({ queryKey: ["feed"] });
+            toast({ title: "Community deleted" });
+            router.replace("/communities");
+        } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : "Failed to delete community";
+            toast({ title: "Error", description: msg, variant: "destructive" });
+        } finally {
+            setDeletingCommunity(false);
         }
     };
 
@@ -770,7 +793,7 @@ export default function CommunityDetailPage() {
                                                             </Badge>
                                                         )}
                                                     </div>
-                                                    {member.id !== user?.id && !member.is_admin && (
+                                                    {member.id !== user?.id && (isGlobalAdmin || !member.is_admin) && (
                                                         <div className="flex items-center gap-1">
                                                             <Button
                                                                 variant="ghost"
@@ -1213,13 +1236,14 @@ export default function CommunityDetailPage() {
                                     </h3>
                                     <div className="space-y-2">
                                         {community?.admins.map((admin) => {
-                                            // Only show Remove for admins added AFTER the current user
                                             const myAdminSince = community?.admins.find((a) => a.id === user?.id)?.admin_since;
                                             const canRemove =
                                                 admin.id !== user?.id &&
-                                                myAdminSince &&
-                                                admin.admin_since &&
-                                                new Date(myAdminSince) < new Date(admin.admin_since);
+                                                (isGlobalAdmin || (
+                                                    myAdminSince &&
+                                                    admin.admin_since &&
+                                                    new Date(myAdminSince) < new Date(admin.admin_since)
+                                                ));
                                             return (
                                                 <div key={admin.id} className="flex items-center justify-between py-1.5 px-2 rounded hover:bg-accent/50">
                                                     <Link href={`/user/${admin.id}`} className="text-sm hover:text-primary">
@@ -1240,9 +1264,11 @@ export default function CommunityDetailPage() {
                                             );
                                         })}
                                     </div>
-                                    <p className="text-xs text-muted-foreground">
-                                        You can only remove admins who were added after you.
-                                    </p>
+                                    {!isGlobalAdmin && (
+                                        <p className="text-xs text-muted-foreground">
+                                            You can only remove admins who were added after you.
+                                        </p>
+                                    )}
 
                                     {/* Invite admin */}
                                     <div className="pt-4 border-t border-border">
@@ -1272,6 +1298,14 @@ export default function CommunityDetailPage() {
                                         </p>
                                     </div>
                                 </Card>
+                                {isSuperAdmin && (
+                                    <div className="mt-6 border-t border-border pt-4">
+                                        <Button variant="destructive" onClick={handleDeleteCommunity} disabled={deletingCommunity}>
+                                            <Trash2 className="mr-2 h-4 w-4" />
+                                            {deletingCommunity ? "Deleting..." : "Delete community"}
+                                        </Button>
+                                    </div>
+                                )}
                             </TabsContent>
                         )}
                     </Tabs>

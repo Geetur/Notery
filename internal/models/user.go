@@ -48,6 +48,14 @@ type User struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+func (u *User) IsSuperAdmin(configuredUserID uint64) bool {
+	return configuredUserID != 0 && uint64(u.ID) == configuredUserID
+}
+
+func (u *User) HasGlobalAdminPermissions(superAdminUserID uint64) bool {
+	return u.IsGlobalAdmin || u.IsSuperAdmin(superAdminUserID)
+}
+
 // ProfileVisibility controls what data is shown on a user's public profile.
 type ProfileVisibility string
 
