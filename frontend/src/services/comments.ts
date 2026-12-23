@@ -1,5 +1,5 @@
 // comments.ts — Comments API service. Wraps all comment-related endpoints.
-import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api-client";
+import { apiDelete, apiFetch, apiGet, apiPost, apiPut } from "@/lib/api-client";
 import type {
     CommentResponse,
     CommentsListResponse,
@@ -12,6 +12,7 @@ import type {
 interface GetCommentsParams extends PaginationParams {
     sort?: CommentSortOrder;
     max_depth?: number;
+    anonymous?: boolean;
 }
 
 /** GET /notes/:id/comments — Threaded comments for a note. */
@@ -25,7 +26,11 @@ export function getNoteComments(
     if (params?.sort) query.set("sort", params.sort);
     if (params?.max_depth) query.set("max_depth", String(params.max_depth));
     const qs = query.toString();
-    return apiGet(`/notes/${noteId}/comments${qs ? `?${qs}` : ""}`);
+    const path = `/notes/${noteId}/comments${qs ? `?${qs}` : ""}`;
+    if (params?.anonymous) {
+        return apiFetch(path, { method: "GET", credentials: "omit" });
+    }
+    return apiGet(path);
 }
 
 /** GET /comments/:id — Single comment with subtree. */

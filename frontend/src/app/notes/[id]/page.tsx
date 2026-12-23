@@ -468,17 +468,16 @@ export default function NoteDetailPage() {
             </Card>
 
             {/* Comments */}
-            {isAuthenticated && (
+            {(isAuthenticated || isApproved) && (
                 <div className="mt-4">
                     <Card className="border-border p-4">
-                        {note.is_locked ? (
+                        {note.is_locked && (
                             <div className="flex items-center gap-2 text-sm text-orange-500 py-2">
                                 <Lock className="h-4 w-4" />
-                                This note is locked — comments are disabled.
+                                This discussion is locked.
                             </div>
-                        ) : (
-                            <CommentSection noteId={noteId} isAdmin={!!isNoteAdmin} />
                         )}
+                        <CommentSection noteId={noteId} isAdmin={isNoteAdmin} locked={note.is_locked} />
                     </Card>
                 </div>
             )}

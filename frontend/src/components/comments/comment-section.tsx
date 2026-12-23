@@ -17,12 +17,14 @@ import { useAuthStore } from "@/stores/auth-store";
 import type { CommentSortOrder } from "@/types";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, MessageSquare } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { CommentThread } from "./comment-thread";
 
 interface CommentSectionProps {
     noteId: number;
     isAdmin?: boolean;
+    locked?: boolean;
 }
 
 const SORT_OPTIONS: { value: CommentSortOrder; label: string }[] = [
@@ -32,8 +34,10 @@ const SORT_OPTIONS: { value: CommentSortOrder; label: string }[] = [
     { value: "controversial", label: "Controversial" },
 ];
 
-export function CommentSection({ noteId, isAdmin }: CommentSectionProps) {
-    const { isAuthenticated } = useAuthStore();
+export function CommentSection({ noteId, isAdmin, locked = false }: CommentSectionProps) {
+    const { isAuthenticated, user } = useAuthStore();
+    const viewerId = isAuthenticated ? user?.id ?? null : null;
+    const canInteract = isAuthenticated && !locked;
     const { toast } = useToast();
     const queryClient = useQueryClient();
     const [sort, setSort] = useState<CommentSortOrder>("hot");
@@ -42,12 +46,12 @@ export function CommentSection({ noteId, isAdmin }: CommentSectionProps) {
     const [page, setPage] = useState(1);
 
     const { data, isLoading, isError } = useQuery({
-        queryKey: ["comments", noteId, sort, page],
-        queryFn: () => getNoteComments(noteId, { sort, page, limit: 25 }),
+        queryKey: ["comments", noteId, viewerId, sort, page],
+        queryFn: () => getNoteComments(noteId, { sort, page, limit: 25, anonymous: !isAuthenticated }),
     });
 
     const handleSubmit = async () => {
-        if (!newComment.trim()) return;
+        if (!canInteract || !newComment.trim()) return;
         setSubmitting(true);
         try {
             await createComment(noteId, newComment.trim());
@@ -70,12 +74,12 @@ export function CommentSection({ noteId, isAdmin }: CommentSectionProps) {
     return (
         <div className="mt-4">
             {/* Comment composer */}
-            {isAuthenticated && (
+            {canInteract && (
                 <div className="mb-4">
                     <p className="text-xs text-muted-foreground mb-1.5">
                         Comment as{" "}
                         <span className="text-foreground font-medium">
-                            {useAuthStore.getState().user?.username}
+                            {user?.username}
                         </span>
                     </p>
                     <Textarea
@@ -102,7 +106,7 @@ export function CommentSection({ noteId, isAdmin }: CommentSectionProps) {
             )}
 
             {/* Sort + count header */}
-            <div className="flex items-center gap-3 border-b border-border pb-2 mb-3">
+            <div className="flex flex-wrap items-center gap-3 border-b border-border pb-2 mb-3">
                 <span className="text-sm font-medium text-foreground">
                     {totalComments} Comment{totalComments !== 1 ? "s" : ""}
                 </span>
@@ -128,6 +132,11 @@ export function CommentSection({ noteId, isAdmin }: CommentSectionProps) {
                         ))}
                     </SelectContent>
                 </Select>
+                {!isAuthenticated && !locked && (
+                    <Link href="/login" className="ml-auto text-xs text-primary hover:underline">
+                        Log in to comment
+                    </Link>
+                )}
             </div>
 
             {/* Comments */}
@@ -147,16 +156,17 @@ export function CommentSection({ noteId, isAdmin }: CommentSectionProps) {
                 </p>
             ) : (data?.comments?.length ?? 0) === 0 ? (
                 <p className="text-sm text-muted-foreground py-6 text-center">
-                    No comments yet. Be the first to share your thoughts!
+                    {canInteract ? "No comments yet. Be the first to share your thoughts!" : "No comments yet."}
                 </p>
             ) : (
                 <>
                     <div className="space-y-0">
                         {data!.comments.map((comment) => (
                             <CommentThread
-                                key={comment.id}
+                                key={`${viewerId ?? "guest"}-${comment.id}`}
                                 comment={comment}
                                 noteId={noteId}
+                                canInteract={canInteract}
                                 isAdmin={isAdmin}
                                 onCommentUpdated={handleCommentUpdated}
                             />

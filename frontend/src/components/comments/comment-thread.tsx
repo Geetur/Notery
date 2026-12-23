@@ -40,6 +40,7 @@ import { useState } from "react";
 interface CommentThreadProps {
     comment: CommentResponse;
     noteId: number;
+    canInteract: boolean;
     isAdmin?: boolean;
     onCommentUpdated?: () => void;
 }
@@ -47,10 +48,11 @@ interface CommentThreadProps {
 export function CommentThread({
     comment,
     noteId,
+    canInteract,
     isAdmin,
     onCommentUpdated,
 }: CommentThreadProps) {
-    const { user, isAuthenticated } = useAuthStore();
+    const { user } = useAuthStore();
     const { toast } = useToast();
     const [collapsed, setCollapsed] = useState(false);
     const [replying, setReplying] = useState(false);
@@ -65,15 +67,13 @@ export function CommentThread({
     const [body, setBody] = useState(comment.body);
     const [isPinned, setIsPinned] = useState(comment.is_pinned);
 
-    const isOwnComment = user?.id === comment.user_id;
-    const canDelete = isOwnComment || isAdmin;
+    const isOwnComment = canInteract && user?.id === comment.user_id;
+    const canModerate = canInteract && isAdmin;
+    const canDelete = isOwnComment || canModerate;
     const netScore = upvotes - downvotes;
 
     const handleVote = async (value: 1 | -1) => {
-        if (!isAuthenticated) {
-            toast({ title: "Login required", variant: "destructive" });
-            return;
-        }
+        if (!canInteract) return;
 
         // Save previous state for rollback
         const prevVote = currentVote;
@@ -117,7 +117,7 @@ export function CommentThread({
     };
 
     const handleReply = async () => {
-        if (!replyText.trim()) return;
+        if (!canInteract || !replyText.trim()) return;
         setSubmitting(true);
         try {
             await createComment(noteId, replyText.trim(), comment.id);
@@ -133,7 +133,7 @@ export function CommentThread({
     };
 
     const handleEdit = async () => {
-        if (!editText.trim()) return;
+        if (!isOwnComment || !editText.trim()) return;
         setSubmitting(true);
         try {
             const res = await editComment(comment.id, editText.trim());
@@ -148,6 +148,7 @@ export function CommentThread({
     };
 
     const handleDelete = async () => {
+        if (!canDelete) return;
         setSubmitting(true);
         try {
             await deleteComment(comment.id);
@@ -162,6 +163,7 @@ export function CommentThread({
     };
 
     const handleTogglePin = async () => {
+        if (!canModerate) return;
         try {
             if (isPinned) {
                 await unpinComment(comment.id);
@@ -188,6 +190,9 @@ export function CommentThread({
             {/* Comment header */}
             <div className="flex items-center gap-1.5 text-xs py-1">
                 <button
+                    type="button"
+                    aria-label={collapsed ? "Expand comment" : "Collapse comment"}
+                    aria-expanded={!collapsed}
                     onClick={() => setCollapsed(!collapsed)}
                     className="text-muted-foreground hover:text-foreground"
                 >
@@ -232,7 +237,7 @@ export function CommentThread({
             {!collapsed && (
                 <>
                     {/* Comment body */}
-                    {editing ? (
+                    {isOwnComment && editing ? (
                         <div className="mt-1 mb-2">
                             <Textarea
                                 value={editText}
@@ -269,52 +274,50 @@ export function CommentThread({
 
                     {/* Action bar */}
                     {!isDeleted && (
-                        <div className="flex items-center gap-1 -ml-1 mb-1">
+                        <div className={cn("flex items-center gap-1 mb-1", canInteract && "-ml-1")}>
                             {/* Vote buttons */}
-                            <button
-                                onClick={() => handleVote(1)}
-                                className={cn(
-                                    "p-1 rounded hover:bg-accent",
-                                    currentVote === 1
-                                        ? "text-orange-500"
-                                        : "text-muted-foreground hover:text-foreground"
-                                )}
-                            >
-                                <ArrowBigUp
+                            {canInteract && (
+                                <button
+                                    type="button"
+                                    aria-label="Upvote comment"
+                                    onClick={() => handleVote(1)}
                                     className={cn(
-                                        "h-4 w-4",
-                                        currentVote === 1 && "fill-current"
+                                        "p-1 rounded hover:bg-accent",
+                                        currentVote === 1
+                                            ? "text-orange-500"
+                                            : "text-muted-foreground hover:text-foreground"
                                     )}
-                                />
-                            </button>
+                                >
+                                    <ArrowBigUp className={cn("h-4 w-4", currentVote === 1 && "fill-current")} />
+                                </button>
+                            )}
                             <span
                                 className={cn(
                                     "text-xs font-bold",
-                                    currentVote === 1 && "text-orange-500",
-                                    currentVote === -1 && "text-blue-500"
+                                    canInteract && currentVote === 1 && "text-orange-500",
+                                    canInteract && currentVote === -1 && "text-blue-500"
                                 )}
                             >
-                                {netScore}
+                                {canInteract ? netScore : `${netScore} ${netScore === 1 ? "point" : "points"}`}
                             </span>
-                            <button
-                                onClick={() => handleVote(-1)}
-                                className={cn(
-                                    "p-1 rounded hover:bg-accent",
-                                    currentVote === -1
-                                        ? "text-blue-500"
-                                        : "text-muted-foreground hover:text-foreground"
-                                )}
-                            >
-                                <ArrowBigDown
+                            {canInteract && (
+                                <button
+                                    type="button"
+                                    aria-label="Downvote comment"
+                                    onClick={() => handleVote(-1)}
                                     className={cn(
-                                        "h-4 w-4",
-                                        currentVote === -1 && "fill-current"
+                                        "p-1 rounded hover:bg-accent",
+                                        currentVote === -1
+                                            ? "text-blue-500"
+                                            : "text-muted-foreground hover:text-foreground"
                                     )}
-                                />
-                            </button>
+                                >
+                                    <ArrowBigDown className={cn("h-4 w-4", currentVote === -1 && "fill-current")} />
+                                </button>
+                            )}
 
                             {/* Reply button */}
-                            {isAuthenticated && (
+                            {canInteract && (
                                 <Button
                                     variant="ghost"
                                     size="sm"
@@ -327,7 +330,7 @@ export function CommentThread({
                             )}
 
                             {/* More options */}
-                            {(canDelete || isAdmin) && (
+                            {canDelete && (
                                 <DropdownMenu>
                                     <DropdownMenuTrigger asChild>
                                         <Button
@@ -350,7 +353,7 @@ export function CommentThread({
                                                 Edit
                                             </DropdownMenuItem>
                                         )}
-                                        {isAdmin && comment.depth === 0 && !isDeleted && (
+                                        {canModerate && comment.depth === 0 && (
                                             <DropdownMenuItem onClick={handleTogglePin}>
                                                 <Pin className="h-3.5 w-3.5 mr-2" />
                                                 {isPinned ? "Unpin" : "Pin"}
@@ -372,7 +375,7 @@ export function CommentThread({
                     )}
 
                     {/* Reply editor */}
-                    {replying && (
+                    {canInteract && replying && (
                         <div className="ml-1 mb-2">
                             <Textarea
                                 placeholder="What are your thoughts?"
@@ -412,6 +415,7 @@ export function CommentThread({
                                     key={child.id}
                                     comment={child}
                                     noteId={noteId}
+                                    canInteract={canInteract}
                                     isAdmin={isAdmin}
                                     onCommentUpdated={onCommentUpdated}
                                 />
