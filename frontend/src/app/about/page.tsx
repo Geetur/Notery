@@ -27,8 +27,8 @@ export default function AboutPage() {
                     </CardHeader>
                     <CardContent className="flex flex-1 flex-col items-start gap-4">
                         <p className="flex-1 text-sm leading-relaxed text-muted-foreground">
-                            Read the listing and view its thumbnail when available.
-                            Sign in to read free PDFs or preview and buy paid notes.
+                            Read free PDFs right in Notery. Paid listings show a description
+                            and any thumbnail the author added. Sign in to preview or buy a paid note.
                         </p>
                         <Button asChild>
                             <Link href="/communities">Browse communities</Link>

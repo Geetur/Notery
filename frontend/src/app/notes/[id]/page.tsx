@@ -94,6 +94,8 @@ export default function NoteDetailPage() {
     const hasFullAccess = note?.has_full_access || isPending || isOwned || isFree;
     // Purchase UI is only shown for approved, non-free, non-owned notes that user doesn't have full access to.
     const isApproved = note?.status === "Approved";
+    const showFullPDF = isAuthenticated ? hasFullAccess : isApproved && isFree;
+    const fullViewerMode = isAuthenticated ? "full" : "public";
 
     const handlePurchase = async () => {
         if (!isAuthenticated) {
@@ -422,22 +424,20 @@ export default function NoteDetailPage() {
 
                         {/* Content area — in-app PDF viewer */}
                         {note.has_pdf ? (
-                            !isAuthenticated ? (
+                            showFullPDF ? (
+                                <PDFViewer
+                                    key={`${fullViewerMode}-${note.id}`}
+                                    noteId={note.id}
+                                    mode={fullViewerMode}
+                                    maxHeight="70vh"
+                                />
+                            ) : !isAuthenticated ? (
                                 <div className="flex flex-col items-start gap-3 rounded-md border border-border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">
-                                    <p className="text-sm font-medium">
-                                        {isFree ? "Log in to read the PDF" : "Log in to preview or buy the PDF"}
-                                    </p>
+                                    <p className="text-sm font-medium">Log in to preview or buy the PDF</p>
                                     <Button asChild size="sm">
                                         <Link href="/login">Log In</Link>
                                     </Button>
                                 </div>
-                            ) : hasFullAccess ? (
-                                <PDFViewer
-                                    key={`full-${note.id}`}
-                                    noteId={note.id}
-                                    mode="full"
-                                    maxHeight="70vh"
-                                />
                             ) : (
                                 <div>
                                     <div className="bg-yellow-500/10 border border-yellow-500/20 rounded-md p-3 mb-4">

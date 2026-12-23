@@ -200,6 +200,7 @@ func main() {
 	readPublic.GET("/users/:id/notes", app.GetUserNotes)
 	readPublic.GET("/users/:id/comments", app.GetUserComments)
 	readPublic.GET("/notes/:id/thumbnail", app.GetThumbnail)
+	readPublic.GET("/notes/:id/free-content", app.GetFreeNotePDFContent)
 
 	// Approved notes browsing (public, supports all sort modes)
 	readPublic.GET("/notes/approved", app.GetApprovedNotes)

@@ -4,27 +4,26 @@
 // SECURITY ARCHITECTURE:
 // ----------------------
 // PDFs are stored in Cloudflare R2 (private bucket). Users NEVER get direct R2 URLs.
-// Instead, all PDF access goes through these authenticated endpoints which:
-// 1. Verify the user has permission to view the PDF
+// Instead, all PDF access goes through API endpoints which:
+// 1. Check whether the note is public or the user has access
 // 2. Proxy the PDF content from R2 to the user
-// 3. Set headers to ensure in-browser viewing, not downloading
+// 3. Serve the PDF inline for the viewer
 //
 // ACCESS CONTROL MATRIX:
 // ----------------------
 // | User Type            | Pending Notes     | Approved Notes      |
 // |----------------------|-------------------|---------------------|
-// | Anonymous            | No                | No                  |
-// | Authenticated        | No                | Only if purchased   |
-// | Note Creator         | No                | Yes (own notes)     |
+// | Anonymous            | No                | Yes, if free        |
+// | Authenticated        | No                | If free or bought   |
+// | Note Creator         | Yes (own notes)   | Yes (own notes)     |
 // | Subnotery Admin      | Yes (their sub)   | Yes (their sub)     |
 // | Global Admin         | Yes (all)         | Yes (all)           |
 //
 // PREVIEW SECURITY:
 // -----------------
 // The preview endpoint uses server-side page extraction via pdfcpu to serve
-// only the requested number of pages. The full PDF is never sent to clients
-// who don't have purchase/creator/admin access. Extracted previews are cached
-// in R2 to avoid repeated CPU work.
+// the allowed preview pages. Full paid PDFs require purchase, creator, or admin
+// access. Extracted previews are cached in R2 to avoid repeated CPU work.
 //
 // WHY PROXY INSTEAD OF PRESIGNED URLs:
 // ------------------------------------
@@ -451,10 +450,32 @@ func (app *App) GetNotePDFContent(c *gin.Context) {
 		return
 	}
 
-	// Fetch PDF from R2
+	app.streamNotePDF(c, note.ID, start)
+}
+
+// GetFreeNotePDFContent streams the PDF of an approved free note.
+//
+// Route: GET /api/v1/notes/:id/free-content
+func (app *App) GetFreeNotePDFContent(c *gin.Context) {
+	start := time.Now()
+	publishedFreeNotes := app.DB.WithContext(c.Request.Context()).
+		Where("status = ? AND price = ? AND has_pdf = ?", models.StatusApproved, 0, true)
+	note, ok := helpers.MustFetchNote(c, publishedFreeNotes)
+	if !ok {
+		return
+	}
+	app.streamNotePDF(c, note.ID, start)
+}
+
+func (app *App) streamNotePDF(c *gin.Context, noteID uint, start time.Time) {
+	if app.R2 == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "File storage not configured"})
+		return
+	}
+
 	contentLog.Log("VIEW", "fetching from R2", "note_id", noteID)
 	ctx := c.Request.Context()
-	pdfContent, contentLength, err := app.R2.GetPDFContent(ctx, uint(noteID))
+	pdfContent, contentLength, err := app.R2.GetPDFContent(ctx, noteID)
 	if err != nil {
 		contentLog.Log("VIEW", "R2 fetch failed", "note_id", noteID, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve PDF content"})
@@ -476,6 +497,7 @@ func (app *App) GetNotePDFContent(c *gin.Context) {
 	c.Header("X-Notery-Access", "full")
 
 	// Stream the PDF content to the response
+	userID, _ := helpers.TryGetUserID(c)
 	c.Status(http.StatusOK)
 	if _, err := io.Copy(c.Writer, pdfContent); err != nil {
 		contentLog.Log("VIEW", "stream failed", "note_id", noteID, "user_id", userID, "error", err)

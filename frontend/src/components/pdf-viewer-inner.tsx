@@ -37,8 +37,8 @@ if (typeof window !== "undefined") {
 export interface PDFViewerProps {
     /** Note ID to fetch PDF for */
     noteId: number;
-    /** "preview" uses the truncated preview endpoint; "full" uses the full content endpoint */
-    mode: "preview" | "full";
+    /** "public" reads an approved free PDF; "full" and "preview" use signed-in endpoints. */
+    mode: "public" | "preview" | "full";
     /** Max height of the viewer container (default: "70vh"). Accepts px number or CSS string. */
     maxHeight?: number | string;
     /** Total pages in the full PDF (from note.pdf_pages). Used in preview mode to compute how many pages to request from the server. */
@@ -71,11 +71,12 @@ class PDFErrorBoundary extends Component<EBProps, EBState> {
 }
 
 /**
- * In-app PDF viewer. Fetches the PDF from the API (with auth) and renders pages
+ * In-app PDF viewer. Fetches the PDF from the API and renders pages
  * using react-pdf. Supports navigation between pages and zoom.
  *
  * - preview mode: GET /notes/:id/preview?pages=N (server extracts first N pages)
  * - full mode:    GET /notes/:id/content?token=... (full PDF, requires purchase)
+ * - public mode:  GET /notes/:id/free-content (approved free PDF)
  */
 export default function PDFViewerInner({ noteId, mode, maxHeight = "70vh", totalPages: totalPagesProp }: PDFViewerProps) {
     const [numPages, setNumPages] = useState<number>(0);
@@ -133,6 +134,9 @@ export default function PDFViewerInner({ noteId, mode, maxHeight = "70vh", total
     // Memoize the file URL so react-pdf's Document doesn't treat it as a new
     // document on every render (which causes infinite reload loops).
     const fileUrl = useMemo(() => {
+        if (mode === "public") {
+            return `${API_V1}/notes/${noteId}/free-content`;
+        }
         const token = getAccessToken();
         if (mode === "preview") {
             const pages = previewPagesCount || 1;
@@ -145,15 +149,12 @@ export default function PDFViewerInner({ noteId, mode, maxHeight = "70vh", total
     }, [noteId, mode, previewPagesCount]);
 
     // Memoize the file prop for <Document> to avoid unnecessary reloads.
-    // In preview mode we wait for pre-fetched bytes; in full mode use the URL.
+    // Previews use pre-fetched bytes. Full documents use their URL.
     const fileProp = useMemo(() => {
-        if (mode === "preview" && previewData) {
-            return { data: previewData };
-        }
-        if (mode === "full") {
+        if (mode !== "preview") {
             return fileUrl;
         }
-        return null; // preview mode, data not ready yet
+        return previewData ? { data: previewData } : null;
     }, [mode, previewData, fileUrl]);
 
     // Pre-fetch the preview PDF manually so react-pdf never receives a

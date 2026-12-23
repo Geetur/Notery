@@ -178,7 +178,7 @@ func (r *R2Client) UploadPDF(ctx context.Context, noteID uint, content io.Reader
 // GetPDFContent interacts with R2 to fetch the PDF bytes.
 // GetPDFContent does not interact with any other handler methods.
 //
-// This method is used by the proxy endpoint to stream PDF content to authenticated users.
+// The PDF viewer endpoints use this method to stream authorized content.
 // The returned io.ReadCloser MUST be closed by the caller to prevent resource leaks.
 //
 // Parameters:

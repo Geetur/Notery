@@ -23,13 +23,14 @@ Full endpoint reference for the Notery REST API. All routes are prefixed with `/
 | `GET` | `/api/v1/auth/oauth/github/callback` | GitHub OAuth callback |
 | `POST` | `/api/v1/webhooks/stripe` | Stripe webhook (signature-verified) |
 
-## Public with Optional Auth (13 routes)
+## Public with Optional Auth
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/api/v1/feed/hot` | Hot feed (personalised votes if authenticated) |
 | `GET` | `/api/v1/notes/approved` | Approved notes feed (paginated, sortable: hot/new/top/controversial) |
 | `GET` | `/api/v1/notes/:id` | Get note by ID (metadata, votes, comments visible to all) |
+| `GET` | `/api/v1/notes/:id/free-content` | Stream the full PDF for an approved, published free note |
 | `GET` | `/api/v1/notes/:id/comments` | Threaded comments tree |
 | `GET` | `/api/v1/comments/:comment_id` | Single comment subtree |
 | `GET` | `/api/v1/users/:id/profile` | Public user profile (includes notoriety) |

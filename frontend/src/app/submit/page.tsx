@@ -386,7 +386,7 @@ export default function SubmitPage() {
                                 />
                             </div>
                             <p className="text-xs text-muted-foreground">
-                                Set to 0 for a free note.
+                                Set to 0 to let anyone read the PDF once the note is approved.
                             </p>
                         </div>
 

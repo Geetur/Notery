@@ -14,8 +14,8 @@ const questions = [
         answer: (
             <p>
                 Search for a topic or browse <Link href="/communities" className="text-primary underline">Communities</Link>.
-                Open a listing to see what it covers and view its thumbnail when available.
-                Sign in to read free notes or preview and buy paid notes.
+                Anyone can open and read a free PDF. Paid listings include a description
+                and a thumbnail when available. Sign in to preview or buy a paid note.
             </p>
         ),
     },
