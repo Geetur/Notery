@@ -86,13 +86,13 @@ async function attemptTokenRefresh(): Promise<boolean> {
 // ─── Core Fetch ───────────────────────────────────────────────────────────────
 
 /**
- * Make an authenticated API request. Automatically:
+ * Make an API request. By default:
  * 1. Attaches Bearer token if available
  * 2. Retries once on 401 after refreshing token
  * 3. Throws ApiRequestError for non-2xx responses
  *
  * @param path - API path relative to /api/v1 (e.g., "/feed/hot")
- * @param options - Standard fetch options
+ * @param options - Standard fetch options. Use credentials: "omit" for anonymous reads.
  * @returns Parsed JSON response
  */
 export async function apiFetch<T>(
@@ -100,9 +100,11 @@ export async function apiFetch<T>(
     options: RequestInit = {}
 ): Promise<T> {
     const url = `${API_V1}${path}`;
+    const credentials = options.credentials ?? "include";
+    const useSession = credentials !== "omit";
 
     const makeRequest = async (): Promise<Response> => {
-        const token = getAccessToken();
+        const token = useSession ? getAccessToken() : null;
         const headers: Record<string, string> = {
             ...(options.headers as Record<string, string>),
         };
@@ -116,13 +118,13 @@ export async function apiFetch<T>(
             headers["Content-Type"] = "application/json";
         }
 
-        return fetch(url, { ...options, headers, credentials: "include" });
+        return fetch(url, { ...options, headers, credentials });
     };
 
     let response = await makeRequest();
 
     // Auto-refresh on 401 (refresh token is in httpOnly cookie)
-    if (response.status === 401) {
+    if (useSession && response.status === 401) {
         const refreshed = await attemptTokenRefresh();
         if (refreshed) {
             response = await makeRequest();

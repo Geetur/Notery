@@ -19,6 +19,7 @@ const localStorageMock = {
 Object.defineProperty(window, "localStorage", { value: localStorageMock });
 
 import {
+    apiFetch,
     ApiRequestError,
     clearTokens,
     getAccessToken,
@@ -67,5 +68,34 @@ describe("ApiRequestError", () => {
     it("uses status code in message when no error text", () => {
         const err = new ApiRequestError(500, {} as { error: string });
         expect(err.message).toBe("API error 500");
+    });
+});
+
+describe("Anonymous API requests", () => {
+    it("omits stored credentials and does not refresh a rejected request", async () => {
+        setTokens("stored-token");
+        const originalFetch = globalThis.fetch;
+        const mockFetch = jest.fn().mockResolvedValue({
+            ok: false,
+            status: 401,
+            json: async () => ({ error: "Unauthorized" }),
+        });
+        globalThis.fetch = mockFetch;
+
+        try {
+            await expect(
+                apiFetch("/notes/42", { method: "GET", credentials: "omit" })
+            ).rejects.toMatchObject({ status: 401 });
+
+            expect(mockFetch).toHaveBeenCalledTimes(1);
+            expect(mockFetch).toHaveBeenCalledWith(expect.stringMatching(/\/notes\/42$/), {
+                method: "GET",
+                credentials: "omit",
+                headers: {},
+            });
+            expect(getAccessToken()).toBe("stored-token");
+        } finally {
+            globalThis.fetch = originalFetch;
+        }
     });
 });

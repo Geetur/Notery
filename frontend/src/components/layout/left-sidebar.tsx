@@ -19,10 +19,12 @@ import {
     BookOpen,
     ChevronLeft,
     ChevronRight,
+    CircleHelp,
     Clock,
     FileText,
     Flame,
     Home,
+    Info,
     Palette,
     ShoppingCart,
     User,
@@ -197,15 +199,22 @@ export function LeftSidebar({ mobile }: LeftSidebarProps) {
                         </>
                     )}
 
-                    {/* About section (hidden when collapsed) */}
-                    {!isCollapsed && (
-                        <div className="px-4 py-2">
-                            <p className="text-xs text-muted-foreground leading-relaxed">
-                                Notery is a marketplace for notes. Buy and sell study notes, lecture
-                                summaries, and educational content.
-                            </p>
-                        </div>
-                    )}
+                    <div className="px-2">
+                        <SidebarLink
+                            href="/about"
+                            icon={<Info className={iconSize} />}
+                            label="About"
+                            active={pathname === "/about"}
+                            collapsed={isCollapsed}
+                        />
+                        <SidebarLink
+                            href="/help"
+                            icon={<CircleHelp className={iconSize} />}
+                            label="Help"
+                            active={pathname === "/help"}
+                            collapsed={isCollapsed}
+                        />
+                    </div>
                 </div>
             </ScrollArea>
         </TooltipProvider>

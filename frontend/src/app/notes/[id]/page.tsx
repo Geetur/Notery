@@ -41,8 +41,11 @@ export default function NoteDetailPage() {
     const params = useParams();
     const router = useRouter();
     const { toast } = useToast();
-    const { isAuthenticated, user: currentUser } = useAuthStore();
+    const { isAuthenticated, loading: authLoading, user: currentUser } = useAuthStore();
     const noteId = Number(params.id);
+    const viewerId = currentUser?.id ?? null;
+    const noteQueryKey = ["note", noteId, viewerId] as const;
+    const purchaseQueryKey = ["purchaseStatus", noteId, viewerId] as const;
     const [purchasing, setPurchasing] = useState(false);
     const [addingToCart, setAddingToCart] = useState(false);
     const [approving, setApproving] = useState(false);
@@ -60,13 +63,13 @@ export default function NoteDetailPage() {
         isLoading,
         isError,
     } = useQuery({
-        queryKey: ["note", noteId],
-        queryFn: () => getNoteById(noteId),
-        enabled: !!noteId && isAuthenticated,
+        queryKey: noteQueryKey,
+        queryFn: () => getNoteById(noteId, { anonymous: !isAuthenticated }),
+        enabled: !!noteId && !authLoading,
     });
 
     const { data: purchaseStatus } = useQuery({
-        queryKey: ["purchaseStatus", noteId],
+        queryKey: purchaseQueryKey,
         queryFn: () => checkPurchaseStatus(noteId),
         enabled: !!noteId && isAuthenticated,
     });
@@ -74,7 +77,7 @@ export default function NoteDetailPage() {
     const { data: subnoteryDetail } = useQuery({
         queryKey: ["subnotery", note?.subnotery_id],
         queryFn: () => getSubnotery(note!.subnotery_id),
-        enabled: !!note?.subnotery_id,
+        enabled: isAuthenticated && !!note?.subnotery_id,
     });
 
     const isNoteAdmin = Boolean(
@@ -105,16 +108,16 @@ export default function NoteDetailPage() {
             // If Stripe is active, status will be "pending" — the user must complete payment first.
             if (res.status === "fulfilled") {
                 // Set purchase status so the UI updates immediately
-                queryClient.setQueryData(["purchaseStatus", noteId], {
+                queryClient.setQueryData(purchaseQueryKey, {
                     purchased: true,
                     purchased_at: res.purchased_at ?? new Date().toISOString(),
                 });
 
                 // Force refetch note data so has_full_access is recomputed server-side
-                await queryClient.refetchQueries({ queryKey: ["note", noteId], exact: true });
+                await queryClient.refetchQueries({ queryKey: noteQueryKey, exact: true });
 
                 // Force refetch purchase status to confirm (awaited to prevent race)
-                await queryClient.refetchQueries({ queryKey: ["purchaseStatus", noteId], exact: true });
+                await queryClient.refetchQueries({ queryKey: purchaseQueryKey, exact: true });
 
                 // Refresh purchase history (for My Notes / profile)
                 queryClient.invalidateQueries({ queryKey: ["purchaseHistory"] });
@@ -159,20 +162,7 @@ export default function NoteDetailPage() {
         }
     };
 
-    if (!isAuthenticated) {
-        return (
-            <div className="max-w-3xl mx-auto px-4 py-8 text-center">
-                <Lock className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
-                <h2 className="text-xl font-bold mb-2">Login Required</h2>
-                <p className="text-muted-foreground mb-4">
-                    You need to be logged in to view note details.
-                </p>
-                <Button onClick={() => router.push("/login")}>Log In</Button>
-            </div>
-        );
-    }
-
-    if (isLoading) {
+    if (authLoading || isLoading) {
         return (
             <div className="max-w-4xl mx-auto px-4 py-4 space-y-3">
                 <Skeleton className="h-8 w-3/4" />
@@ -212,6 +202,7 @@ export default function NoteDetailPage() {
                     {/* Vote column */}
                     <div className="p-3 pr-0">
                         <VoteButtons
+                            key={`${note.id}-${viewerId ?? "guest"}`}
                             noteId={note.id}
                             upvotes={note.upvotes}
                             downvotes={note.downvotes}
@@ -291,7 +282,7 @@ export default function NoteDetailPage() {
                         )}
 
                         {/* Purchase / ownership widget — integrated into the note card */}
-                        {isApproved && (
+                        {isAuthenticated && isApproved && (
                             <div className="mb-4">
                                 {isOwned ? (
                                     <div className="bg-green-500/10 border border-green-500/20 rounded-md p-3">
@@ -369,7 +360,7 @@ export default function NoteDetailPage() {
                         )}
 
                         {/* Pending note admin banner with approve/reject */}
-                        {isPending && (
+                        {isAuthenticated && isPending && (
                             <div className="bg-yellow-500/10 border border-yellow-500/20 rounded-md p-3 mb-4">
                                 <div className="flex items-center justify-between">
                                     <div className="flex items-center gap-2 text-yellow-600 dark:text-yellow-400 text-sm font-medium">
@@ -431,7 +422,16 @@ export default function NoteDetailPage() {
 
                         {/* Content area — in-app PDF viewer */}
                         {note.has_pdf ? (
-                            hasFullAccess ? (
+                            !isAuthenticated ? (
+                                <div className="flex flex-col items-start gap-3 rounded-md border border-border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">
+                                    <p className="text-sm font-medium">
+                                        {isFree ? "Log in to read the PDF" : "Log in to preview or buy the PDF"}
+                                    </p>
+                                    <Button asChild size="sm">
+                                        <Link href="/login">Log In</Link>
+                                    </Button>
+                                </div>
+                            ) : hasFullAccess ? (
                                 <PDFViewer
                                     key={`full-${note.id}`}
                                     noteId={note.id}
@@ -468,22 +468,24 @@ export default function NoteDetailPage() {
             </Card>
 
             {/* Comments */}
-            <div className="mt-4">
-                <Card className="border-border p-4">
-                    {note.is_locked ? (
-                        <div className="flex items-center gap-2 text-sm text-orange-500 py-2">
-                            <Lock className="h-4 w-4" />
-                            This note is locked — comments are disabled.
-                        </div>
-                    ) : (
-                        <CommentSection noteId={noteId} isAdmin={!!isNoteAdmin} />
-                    )}
-                </Card>
-            </div>
+            {isAuthenticated && (
+                <div className="mt-4">
+                    <Card className="border-border p-4">
+                        {note.is_locked ? (
+                            <div className="flex items-center gap-2 text-sm text-orange-500 py-2">
+                                <Lock className="h-4 w-4" />
+                                This note is locked — comments are disabled.
+                            </div>
+                        ) : (
+                            <CommentSection noteId={noteId} isAdmin={!!isNoteAdmin} />
+                        )}
+                    </Card>
+                </div>
+            )}
 
             {/* Stripe payment dialog for single-note purchase */}
             <StripeCheckout
-                open={stripeOpen}
+                open={isAuthenticated && stripeOpen}
                 onClose={() => {
                     setStripeOpen(false);
                     setStripeClientSecret("");
@@ -516,7 +518,7 @@ export default function NoteDetailPage() {
                     setStripeOrderId(0);
                     setStripeTotalCents(0);
                     queryClient.invalidateQueries({ queryKey: ["note", noteId] });
-                    queryClient.invalidateQueries({ queryKey: ["purchaseStatus", noteId] });
+                    queryClient.invalidateQueries({ queryKey: purchaseQueryKey });
                     toast({ title: "Payment successful", description: "You now have full access to this note." });
                 }}
             />

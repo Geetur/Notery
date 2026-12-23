@@ -1,6 +1,7 @@
 // notes.ts — Notes API service. Wraps all note-related endpoints.
 import {
     apiDelete,
+    apiFetch,
     apiGet,
     apiPatch,
     apiPost,
@@ -40,8 +41,12 @@ export function getApprovedNotes(
 }
 
 /** GET /notes/:id — Get a single note by ID. */
-export function getNoteById(id: number): Promise<Note> {
-    return apiGet(`/notes/${id}`);
+export function getNoteById(id: number, { anonymous = false } = {}): Promise<Note> {
+    const path = `/notes/${id}`;
+    if (anonymous) {
+        return apiFetch(path, { method: "GET", credentials: "omit" });
+    }
+    return apiGet(path);
 }
 
 /** POST /notes — Create a new note (JSON body). */

@@ -300,7 +300,7 @@ func (app *App) searchSubnoteries(c *gin.Context, query string, pag helpers.Pagi
 		q = q.Order("created_at DESC")
 	case SortHot, SortTop:
 		// Sort by member count as popularity proxy
-		q = q.Order("(SELECT COUNT(*) FROM subnotery_members WHERE subnotery_members.subnotery_id = subnoteries.id) DESC")
+		q = q.Order("(SELECT COUNT(*) FROM user_memberships WHERE user_memberships.subnotery_id = subnoteries.id) DESC, subnoteries.id ASC")
 	default:
 		q = q.Clauses(clause.OrderBy{
 			Expression: clause.Expr{
